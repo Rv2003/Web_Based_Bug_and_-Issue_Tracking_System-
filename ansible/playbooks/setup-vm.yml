@@ -76,3 +76,6 @@
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
         mode: "0755"
+
+    - name: Reset SSH connection so docker group membership takes effect
+      ansible.builtin.meta: reset_connection

@@ -27,6 +27,7 @@
         mode: "0644"
 
     - name: Pull images and start containers
+      become: true
       block:
         - name: Log in to Docker Hub
           ansible.builtin.command:
@@ -75,6 +76,7 @@
       delay: 5
 
     - name: Seed demo data (optional)
+      become: true
       ansible.builtin.command:
         cmd: docker compose exec -T backend npm run seed
         chdir: "{{ app_dir }}"

@@ -127,6 +127,7 @@ pipeline {
                             -i "${EC2_IP}," \
                             -u "${EC2_USER}" \
                             --private-key="${SSH_KEY_FILE}" \
+                            -b \
                             -m ansible.builtin.command \
                             -a "chdir=/opt/task-tracker docker compose exec -T backend npm run seed"
                     '''
