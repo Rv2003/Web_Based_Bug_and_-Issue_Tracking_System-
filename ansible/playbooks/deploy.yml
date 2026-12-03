@@ -1,0 +1,82 @@
+---
+# Deploys the Task Tracker Docker stack from Docker Hub to the AWS EC2 instance
+- name: Deploy Task Tracker to AWS EC2
+  hosts: all
+  vars:
+    app_dir: /opt/task-tracker
+    app_name: bugtracker
+    image_tag: latest
+    dockerhub_user: mudeera03
+    dockerhub_token: "{{ lookup('env', 'DH_TOKEN') | default('', true) }}"
+    seed_db: false
+
+  tasks:
+    - name: Ensure application directory exists
+      become: true
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ ansible_user | default('ubuntu') }}"
+        group: "{{ ansible_user | default('ubuntu') }}"
+        mode: "0755"
+
+    - name: Render production docker-compose.yml from template
+      ansible.builtin.template:
+        src: ../templates/docker-compose.yml.j2
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    - name: Pull images and start containers
+      block:
+        - name: Log in to Docker Hub
+          ansible.builtin.command:
+            cmd: docker login -u {{ dockerhub_user }} --password-stdin
+            stdin: "{{ dockerhub_token }}"
+          when: dockerhub_token is defined and (dockerhub_token | length > 0)
+          no_log: true
+          changed_when: false
+
+        - name: Pull latest Docker images
+          ansible.builtin.command:
+            cmd: docker compose pull
+            chdir: "{{ app_dir }}"
+          changed_when: true
+
+        - name: Start application stack
+          ansible.builtin.command:
+            cmd: docker compose up -d --remove-orphans
+            chdir: "{{ app_dir }}"
+          changed_when: true
+
+      always:
+        - name: Log out of Docker Hub
+          ansible.builtin.command:
+            cmd: docker logout
+          when: dockerhub_token is defined and (dockerhub_token | length > 0)
+          changed_when: false
+          failed_when: false
+
+    - name: Wait for Backend API to respond
+      ansible.builtin.uri:
+        url: http://localhost:5000/api/issues
+        status_code: 200
+      register: backend_health
+      until: backend_health.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Wait for Frontend to respond
+      ansible.builtin.uri:
+        url: http://localhost:3000
+        status_code: 200
+      register: frontend_health
+      until: frontend_health.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Seed demo data (optional)
+      ansible.builtin.command:
+        cmd: docker compose exec -T backend npm run seed
+        chdir: "{{ app_dir }}"
+      when: seed_db | bool
+      changed_when: true

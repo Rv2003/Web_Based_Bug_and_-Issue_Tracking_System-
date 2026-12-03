@@ -12,7 +12,10 @@ services:
       - mongo
 
   frontend:
-    build: ./FRONTEND
+    build:
+      context: ./FRONTEND
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000/api}
     ports:
       - "3000:80"
     depends_on:
