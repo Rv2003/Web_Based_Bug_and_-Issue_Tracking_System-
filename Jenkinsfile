@@ -143,8 +143,8 @@ pipeline {
         failure {
             sh 'docker compose logs --tail 50 || true'
         }
-        always {
-            // Tear down local stack used for smoke testing
+        cleanup {
+            // tear down the local smoke test stack, after the failure logs are printed
             sh 'docker compose down --remove-orphans || true'
         }
     }
