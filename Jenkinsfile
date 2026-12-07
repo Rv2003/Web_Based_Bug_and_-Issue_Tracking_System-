@@ -1,16 +1,15 @@
-// Builds images → smoke tests → pushes to Docker Hub → configures & deploys to AWS EC2 via Ansible
+// CI Pipeline: builds images → smoke tests → pushes to Docker Hub → triggers CD pipeline
 pipeline {
     agent { label 'rootless-user-agent' }
 
     options {
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 25, unit: 'MINUTES')
     }
 
     environment {
-        APP_NAME       = 'bugtracker'
-        EC2_IP         = credentials('aws-ec2-ip')  // Jenkins secret text: your EC2 Elastic IP
-        EC2_USER       = 'ubuntu'
-        ANSIBLE_CONFIG = 'ansible/ansible.cfg'
+        APP_NAME    = 'bugtracker'
+        EC2_IP      = credentials('aws-ec2-ip')  // Used to bake VITE_API_URL into frontend build
+        CD_JOB_NAME = 'task-tracker-cd'          // Must match your CD pipeline job name in Jenkins
     }
 
     stages {
@@ -71,80 +70,27 @@ pipeline {
             }
         }
 
-        // ── 5. Configure AWS EC2 (Ansible) ────────────────────────
-        stage('Configure AWS EC2') {
+        // ── 5. Trigger CD Pipeline ────────────────────────────────
+        stage('Trigger CD') {
             steps {
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: 'aws-ec2-ssh-key',
-                    keyFileVariable: 'SSH_KEY_FILE'
-                )]) {
-                    sh '''
-                        ansible-playbook \
-                            -i "${EC2_IP}," \
-                            -u "${EC2_USER}" \
-                            --private-key="${SSH_KEY_FILE}" \
-                            ansible/playbooks/setup-vm.yml
-                    '''
-                }
-            }
-        }
-
-        // ── 6. Deploy to AWS EC2 (Ansible) ────────────────────────
-        stage('Deploy to AWS EC2') {
-            steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'dockerhub',
-                        usernameVariable: 'DH_USER',
-                        passwordVariable: 'DH_TOKEN'
-                    ),
-                    sshUserPrivateKey(
-                        credentialsId: 'aws-ec2-ssh-key',
-                        keyFileVariable: 'SSH_KEY_FILE'
-                    )
-                ]) {
-                    sh '''
-                        ansible-playbook \
-                            -i "${EC2_IP}," \
-                            -u "${EC2_USER}" \
-                            --private-key="${SSH_KEY_FILE}" \
-                            -e "dockerhub_user=${DH_USER} app_name=${APP_NAME} image_tag=${BUILD_NUMBER}" \
-                            ansible/playbooks/deploy.yml
-                    '''
-                }
-            }
-        }
-
-        // ── 7. Seed Demo Data (Ansible) ───────────────────────────
-        stage('Seed demo data') {
-            steps {
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: 'aws-ec2-ssh-key',
-                    keyFileVariable: 'SSH_KEY_FILE'
-                )]) {
-                    sh '''
-                        ansible all \
-                            -i "${EC2_IP}," \
-                            -u "${EC2_USER}" \
-                            --private-key="${SSH_KEY_FILE}" \
-                            -b \
-                            -m ansible.builtin.command \
-                            -a "chdir=/opt/task-tracker docker compose exec -T backend npm run seed"
-                    '''
-                }
+                build job: "${CD_JOB_NAME}",
+                      parameters: [
+                          string(name: 'IMAGE_TAG', value: "${BUILD_NUMBER}")
+                      ],
+                      wait: false
             }
         }
     }
 
     post {
         success {
-            echo "Pipeline succeeded! App running at http://${EC2_IP}:3000"
+            echo "CI succeeded! Pushed tag ${BUILD_NUMBER} and triggered ${CD_JOB_NAME}."
         }
         failure {
             sh 'docker compose logs --tail 50 || true'
         }
         cleanup {
-            // tear down the local smoke test stack, after the failure logs are printed
+            // Tear down the local smoke test stack, after the failure logs are printed
             sh 'docker compose down --remove-orphans || true'
         }
     }
