@@ -1,0 +1,94 @@
+// CD Pipeline: deploys pre-built Docker Hub images to AWS EC2 via Ansible
+pipeline {
+    agent { label 'rootless-user-agent' }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: 'latest',
+            description: 'Docker Hub image tag to deploy (e.g. latest or a CI build number)'
+        )
+        booleanParam(
+            name: 'RUN_VM_SETUP',
+            defaultValue: false,
+            description: 'Run setup-vm.yml to install Docker (only needed on a fresh EC2 instance)'
+        )
+        booleanParam(
+            name: 'SEED_DB',
+            defaultValue: false,
+            description: 'Run backend seed script after deploying'
+        )
+    }
+
+    environment {
+        APP_NAME       = 'bugtracker'
+        EC2_IP         = credentials('aws-ec2-ip')  // Jenkins secret text: EC2 Elastic IP
+        EC2_USER       = 'ubuntu'
+        ANSIBLE_CONFIG = 'ansible/ansible.cfg'
+    }
+
+    stages {
+
+        // ── 1. Optional VM Setup (for fresh EC2 instances) ────────
+        stage('Configure AWS EC2') {
+            when {
+                expression { return params.RUN_VM_SETUP == true }
+            }
+            steps {
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: 'aws-ec2-ssh-key',
+                    keyFileVariable: 'SSH_KEY_FILE'
+                )]) {
+                    sh '''
+                        ansible-playbook \
+                            -i "${EC2_IP}," \
+                            -u "${EC2_USER}" \
+                            --private-key="${SSH_KEY_FILE}" \
+                            ansible/playbooks/setup-vm.yml
+                    '''
+                }
+            }
+        }
+
+        // ── 2. Deploy from Docker Hub to AWS EC2 ──────────────────
+        stage('Deploy to AWS EC2') {
+            steps {
+                withEnv([
+                    "IMAGE_TAG=${params.IMAGE_TAG ?: 'latest'}",
+                    "SEED_DB=${params.SEED_DB ?: false}"
+                ]) {
+                    withCredentials([
+                        usernamePassword(
+                            credentialsId: 'dockerhub',
+                            usernameVariable: 'DH_USER',
+                            passwordVariable: 'DH_TOKEN'
+                        ),
+                        sshUserPrivateKey(
+                            credentialsId: 'aws-ec2-ssh-key',
+                            keyFileVariable: 'SSH_KEY_FILE'
+                        )
+                    ]) {
+                        sh '''
+                            ansible-playbook \
+                                -i "${EC2_IP}," \
+                                -u "${EC2_USER}" \
+                                --private-key="${SSH_KEY_FILE}" \
+                                -e "dockerhub_user=${DH_USER} app_name=${APP_NAME} image_tag=${IMAGE_TAG} seed_db=${SEED_DB}" \
+                                ansible/playbooks/deploy.yml
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "CD succeeded! App running at http://${EC2_IP}:3000 (tag: ${params.IMAGE_TAG ?: 'latest'})"
+        }
+    }
+}
