@@ -35,10 +35,11 @@ Stop it with `docker compose down`. Add `-v` to wipe the database too.
 
 ## Running without Docker
 
-You need Node 20+ and a MongoDB running locally. `BACKEND/.env` holds the port, the Mongo URL and the JWT secret, so change the URL there if your Mongo runs somewhere else.
+You need Node 20+ and a MongoDB running locally. The backend reads the port, the Mongo URL and the JWT secret from `BACKEND/.env`. That file is not in Git, so copy `.env.example` first and put your own secret in it.
 
 ```bash
 cd BACKEND
+cp .env.example .env
 npm install
 npm run seed
 npm run dev
